@@ -1,0 +1,48 @@
+--- a/feeds/qmodem/application/qmodem/files/usr/share/qmodem/modem_dial.sh
++++ b/feeds/qmodem/application/qmodem/files/usr/share/qmodem/modem_dial.sh
+@@ -558,6 +558,7 @@
+     interface_name=$modem_config
+     [ -n "$alias" ] && [ "$alias" != "-" ] && interface_name=$alias
++    [ "$interface_name" = "2_1" ] && interface_name=wwan
+-    interface6_name=${interface_name}v6
++    interface6_name=${interface_name}6
+     if [ "$use_ubus" = "1" ]; then
+         use_ubus_flag="-u"
+     else
+@@ -744,8 +745,22 @@
+     bridge_network_dirty=0
+     bridge_qmodem_dirty=0
+     #check if exist
+     proto="dhcp"
+     protov6="dhcpv6"
++    # QMI dialing is done by quectel-CM: address, default route and DNS all
++    # come from the QMI WDS reply, there is no DHCP server on the wwan link.
++    # With proto dhcp/dhcpv6, udhcpc keeps broadcasting discover, netifd then
++    # brings wwan0 down and drops the default route installed by quectel-CM,
++    # which shows up as NETDEV WATCHDOG tx queue timeouts and no internet.
++    if [ "$driver" = "qmi" ]; then
++        proto="none"
++        protov6="none"
++        # With proto none netifd no longer writes resolv.conf.auto, so dnsmasq
++        # has no upstream and answers REFUSED. quectel-CM already wrote the
++        # carrier DNS into /tmp/resolv.conf, point dnsmasq at that file.
++        uci -q set dhcp.@dnsmasq[0].resolvfile='/tmp/resolv.conf'
++        dhcp_reload_flag=1
++    fi
+     case $manufacturer in
+         "quectel")
+             case $platform in
+@@ -1167,6 +1182,13 @@
+ {
+     cmd_line="quectel-CM"
+     [ -e "/usr/bin/quectel-CM-M" ] && cmd_line="quectel-CM-M" && tom_modified=1
++    # Qualcomm QMI modules use raw-ip (RMNET). qmi_wwan defaults to 802.3,
++    # which makes the uplink/downlink framing mismatch: ping never returns and
++    # wwan0 only counts broadcast noise. Set raw-ip before quectel-CM dials.
++    if [ -w "/sys/class/net/${modem_netcard}/qmi/raw_ip" ]; then
++        ifconfig "${modem_netcard}" down 2>/dev/null
++        echo Y > "/sys/class/net/${modem_netcard}/qmi/raw_ip" 2>/dev/null
++    fi
+     case $pdp_type in
+         "ip") cmd_line="$cmd_line -4" ;;
+         "ipv6") cmd_line="$cmd_line -6" ;;

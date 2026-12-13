@@ -1,0 +1,53 @@
+name: bump-upstream
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check latest stable
+        id: check
+        run: |
+          set -euo pipefail
+          chmod +x toys/scripts/*.sh
+          current="$(. toys/scripts/upstream.env; printf '%s' "$IMMORTALWRT_VERSION")"
+          latest="$(curl -fsSL https://downloads.immortalwrt.org/.versions.json |
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["stable_version"])')"
+          echo "current=${current}" >> "$GITHUB_OUTPUT"
+          echo "latest=${latest}" >> "$GITHUB_OUTPUT"
+          if [ "$current" != "$latest" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update toys/scripts/upstream.env
+        if: steps.check.outputs.changed == 'true'
+        run: toys/scripts/set-version.sh "${{ steps.check.outputs.latest }}"
+
+      - name: Create pull request
+        if: steps.check.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: bump/immortalwrt-${{ steps.check.outputs.latest }}
+          title: "bump: ImmortalWrt ${{ steps.check.outputs.latest }}"
+          commit-message: "bump: ImmortalWrt ${{ steps.check.outputs.latest }}"
+          body: |
+            Automated ImmortalWrt stable bump.
+
+            - from: `${{ steps.check.outputs.current }}`
+            - to: `${{ steps.check.outputs.latest }}`
+
+            The device patch is re-applied and the seed is checked by the
+            `Build official firmware` workflow (check job). Merge only after
+            the check job is green.

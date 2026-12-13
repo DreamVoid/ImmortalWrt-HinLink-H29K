@@ -1,0 +1,27 @@
+# Caddy reference for Route A.
+#
+# fw.example.com  -> custom metadata overlay + official downloads
+# asu.example.com -> ASU server API
+#
+# Update the version path after each bump, or render this file from
+# scripts/gen-asu-metadata.sh output.
+
+{$ASU_OVERLAY_DOMAIN:fw.example.com} {
+	handle /releases/25.12.2/targets/rockchip/armv8/profiles.json {
+		root * /srv/asu-meta
+		file_server
+	}
+
+	handle /.versions.json {
+		root * /srv/asu-meta
+		file_server
+	}
+
+	handle {
+		reverse_proxy https://downloads.immortalwrt.org
+	}
+}
+
+{$ASU_API_DOMAIN:asu.example.com} {
+	reverse_proxy 127.0.0.1:8000
+}

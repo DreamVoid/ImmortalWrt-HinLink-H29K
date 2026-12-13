@@ -1,0 +1,11 @@
+--- a/feeds/qmodem/luci/luci-app-qmodem-next/htdocs/luci-static/resources/view/qmodem/network_config.js
++++ b/feeds/qmodem/luci/luci-app-qmodem-next/htdocs/luci-static/resources/view/qmodem/network_config.js
+@@ -374,7 +374,7 @@
+ 	o.value('ipv6', _('IPv6'));
+ 	o.value('ipv4v6', _('IPv4/IPv6'));
+ 	o.value('ethernet', _('Ethernet'));
+-	o.default = 'ipv4v6';
++	o.default = 'ip';
+ 	o.rmempty = false;
+ 	o.modalonly = true;
+ 

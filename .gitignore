@@ -1,0 +1,16 @@
+artifacts/
+build/
+work/
+asu-meta/
+toys/asu/relay/*.db
+toys/asu/relay/store/
+toys/asu/relay/.env
+toys/asu/relay/__pycache__/
+toys/asu/relay/.venv/
+toys/asu/server/upstream/
+toys/asu/server/public/
+# Never clone the immortalwrt tree here: this path is a Windows drive under
+# WSL, and OpenWrt refuses to build on a case-insensitive filesystem.
+/immortalwrt/
+*.log
+*.tmp

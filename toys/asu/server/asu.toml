@@ -1,0 +1,25 @@
+# Standard self-hosted ASU server configuration (Route A).
+#
+# Official minimum: 2 cores / 2 GiB RAM / 50 GiB disk.
+# Recommended:       4 cores / 4 GiB RAM / 200 GiB disk.
+#
+# Clone immortalwrt/asu into ./upstream and copy this file to ./asu.toml.
+# Replace OWNER and the overlay domain before starting.
+
+upstream_url = "https://fw.example.com"
+base_container = "ghcr.io/OWNER/immortalwrt-imagebuilder"
+allow_defaults = false
+log_level = "INFO"
+max_custom_rootfs_size_mb = 1024
+job_timeout = "30m"
+build_ttl = "7d"
+repository_allow_list = []
+
+# The ImmortalWrt fork already defines most branches; keep only the one this
+# device uses to avoid advertising versions without a matching container.
+[branches."25.12"]
+path = "releases/{version}"
+enabled = true
+snapshot = false
+branch_off_rev = 37119
+package_changes = []

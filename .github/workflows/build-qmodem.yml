@@ -1,0 +1,79 @@
+# Build the local-only qmodem variant for HINLINK H29K.
+#
+# The QModem feed is MPL-2.0 with an additional non-commercial restriction, so
+# the result is only uploaded as a workflow artifact: no release, no ASU, no
+# public distribution. See docs/qmodem.md.
+name: Build qmodem firmware (local only)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential gawk gettext libncurses-dev zlib1g-dev libssl-dev \
+            libelf-dev libdw-dev python3 python3-pip python3-setuptools \
+            python3-dev python3-pyelftools rsync unzip zstd file wget curl \
+            git subversion flex bison libtool-bin autoconf automake pkg-config \
+            time qemu-utils genisoimage swig ccache clang g++-multilib \
+            gcc-multilib pv pwgen signify-openbsd nodejs npm
+
+      # ccache is restored from the previous run of this workflow. Keep it
+      # separate from the official build so the two do not evict each other.
+      - name: Cache compiler objects
+        uses: actions/cache@v4
+        with:
+          path: build-qmodem/immortalwrt/.ccache
+          key: iwrt-ccache-qmodem-${{ hashFiles('toys/scripts/upstream.env') }}
+          restore-keys: |
+            iwrt-ccache-qmodem-
+
+      # No --jobs argument: toys/scripts/build.sh defaults to $(nproc) of the
+      # runner (set JOBS env to override).
+      - name: Build qmodem image
+        env:
+          IMMORTALWRT_WORK_DIR: ${{ github.workspace }}/build-qmodem
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: "2G"
+        run: |
+          chmod +x apply.sh toys/scripts/*.sh
+          toys/scripts/build.sh --variant qmodem --ccache
+
+      - name: Verify image
+        run: |
+          chmod +x toys/scripts/*.sh
+          toys/scripts/verify.sh --workdir build-qmodem --variant qmodem
+
+      - name: Upload firmware (artifact only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: qmodem-${{ github.run_id }}
+          path: artifacts/qmodem/**
+          retention-days: 7

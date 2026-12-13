@@ -1,0 +1,50 @@
+# Reference compose file for immortalwrt/asu (Route A).
+# Clone the upstream server into ./upstream first:
+#   git clone https://github.com/immortalwrt/asu.git upstream
+#
+# This expects a server/NAS with >=2 cores, >=2 GiB RAM and >=50 GiB disk.
+# Keep the API on 127.0.0.1 and put nginx/Caddy in front of it.
+
+networks:
+  asu-build:
+    external: true
+
+services:
+  server:
+    image: asu:latest
+    build:
+      context: ./upstream
+      dockerfile: Containerfile
+    restart: always
+    command: uv run uvicorn --host 0.0.0.0 --port 8000 asu.main:app
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./asu.toml:/app/asu.toml:ro
+      - ./public/store:/public/store:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - redis
+
+  worker:
+    image: asu:latest
+    build:
+      context: ./upstream
+      dockerfile: Containerfile
+    restart: always
+    command: uv run rq worker --logging_level INFO
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./asu.toml:/app/asu.toml:ro
+      - ./public:/public:rw
+      - ./podman.sock:/var/podman.sock:rw
+    depends_on:
+      - redis
+
+  redis:
+    image: docker.io/redis/redis-stack-server
+    restart: always
+    volumes:
+      - ./redis-data:/data:rw

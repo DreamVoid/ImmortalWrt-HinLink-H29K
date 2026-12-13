@@ -1,0 +1,18 @@
+#!/bin/sh
+# Point the attendedsysupgrade client at the self-hosted ASU endpoint.
+# @ASU_DOMAIN@ is replaced manually (see docs/asu.md) with the ASU domain
+# from toys/scripts/upstream.env.
+
+[ -n "@ASU_DOMAIN@" ] || exit 0
+
+uci -q batch <<EOF
+set attendedsysupgrade.server=server
+set attendedsysupgrade.server.url='https://@ASU_DOMAIN@'
+set attendedsysupgrade.client=client
+set attendedsysupgrade.client.auto_search='1'
+set attendedsysupgrade.client.advanced_mode='1'
+set attendedsysupgrade.client.login_check_for_upgrades='1'
+commit attendedsysupgrade
+EOF
+
+exit 0

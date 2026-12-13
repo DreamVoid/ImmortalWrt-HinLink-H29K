@@ -1,0 +1,48 @@
+diff --git a/package/boot/uboot-rockchip/Makefile b/package/boot/uboot-rockchip/Makefile
+--- a/package/boot/uboot-rockchip/Makefile
++++ b/package/boot/uboot-rockchip/Makefile
+@@ -191,6 +191,13 @@ define U-Boot/rk3528/Default
+   TPL:=$(RK3528_TPL)
+ endef
+ 
++define U-Boot/generic-rk3528
++  $(U-Boot/rk3528/Default)
++  NAME:=Generic RK3528
++  BUILD_DEVICES:= \
++    hinlink_h29k
++endef
++
+ define U-Boot/mangopi-m28c-rk3528
+   $(U-Boot/rk3528/Default)
+   NAME:=MangoPi M28C
+@@ -537,6 +544,7 @@ UBOOT_TARGETS := \
+   roc-cc-rk3328 \
+   rock64-rk3328 \
+   rock-pi-e-rk3328 \
++  generic-rk3528 \
+   mangopi-m28c-rk3528 \
+   mangopi-m28k-rk3528 \
+   radxa-e20c-rk3528 \
+diff --git a/target/linux/rockchip/image/armv8.mk b/target/linux/rockchip/image/armv8.mk
+--- a/target/linux/rockchip/image/armv8.mk
++++ b/target/linux/rockchip/image/armv8.mk
+@@ -285,6 +285,19 @@ define Device/friendlyarm_nanopi-r76s
+ endef
+ TARGET_DEVICES += friendlyarm_nanopi-r76s
+ 
++define Device/hinlink_h29k
++  $(Device/rk3528)
++  DEVICE_VENDOR := HINLINK
++  DEVICE_MODEL := H29K
++  DEVICE_DTS := rk3528-h29k
++  UBOOT_DEVICE_NAME := generic-rk3528
++  SUPPORTED_DEVICES := hinlink,h29k hinlink,opc-h29k
++  DEVICE_PACKAGES := kmod-aic8800-sdio wpad-openssl \
++    kmod-usb-net-rndis kmod-usb-serial-option \
++    kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim umbim
++endef
++TARGET_DEVICES += hinlink_h29k
++
+ define Device/huake_guangmiao-g4c
+   $(Device/rk3399)
+   DEVICE_VENDOR := Huake-Cloud

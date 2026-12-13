@@ -1,0 +1,56 @@
+#!/bin/sh /etc/rc.common
+# HINLINK H29K: fix the M.2 5G modem cold-boot USB3 race.
+#
+# The modem is powered from always-on rails and may enumerate before the SoC
+# USB3 PHY is ready, ending up at High Speed (480M). Pulse the DTS reset line
+# (rfkill-modem, GPIO4_B4) once and wait for a 5000M re-enumeration.
+# START=78 runs before qmodem (80) and before netifd/qmodem network setup.
+START=78
+STOP=13
+
+# This file lives in the shared rockchip base-files, so it is installed on
+# every rockchip board. Only act on the H29K.
+is_h29k() {
+	[ -r /proc/device-tree/compatible ] || return 1
+	tr -d '\000' < /proc/device-tree/compatible | grep -q 'hinlink,h29k'
+}
+
+modem_speed() {
+	# Bus 2 is the SoC USB3 controller (root hub 1d6b:0003) and the M.2
+	# modem is its only downstream device. Do not match on VID:PID here:
+	# the modem reports a vendor specific ID (e.g. 2cb7:0104) and the old
+	# 0e8d:7127 filter never matched, so every boot pulsed the reset line
+	# and then waited the full 60 s timeout for nothing.
+	#
+	# When the cold-boot race happens the modem enumerates on bus 1
+	# (USB2, 480M) instead, so no 2-* device exists at all.
+	for d in /sys/bus/usb/devices/2-*; do
+		[ -r "$d/idVendor" ] || continue
+		cat "$d/speed" 2>/dev/null
+		return
+	done
+}
+
+start() {
+	is_h29k || return 0
+	[ "$(modem_speed)" = "5000" ] && return 0
+
+	for r in /sys/class/rfkill/rfkill*; do
+		[ "$(cat "$r/name" 2>/dev/null)" = "rfkill-modem" ] || continue
+		logger -t h29k-usb3 "modem reset pulse (USB2 -> SuperSpeed)"
+		echo 1 > "$r/soft" 2>/dev/null
+		sleep 2
+		echo 0 > "$r/soft" 2>/dev/null
+		i=0
+		while [ $i -lt 30 ]; do
+			[ "$(modem_speed)" = "5000" ] && {
+				logger -t h29k-usb3 "modem enumerated at SuperSpeed"
+				return 0
+			}
+			sleep 1
+			i=$((i + 1))
+		done
+		logger -t h29k-usb3 "modem did not reach SuperSpeed (timeout)"
+		return 0
+	done
+}

@@ -1,0 +1,256 @@
+name: asu-build
+
+on:
+  repository_dispatch:
+    types: [asu-build]
+  workflow_dispatch:
+    inputs:
+      request_hash:
+        description: Relay request hash
+        required: true
+      version:
+        description: ImmortalWrt version (e.g. 25.12.2)
+        required: true
+      profile:
+        description: ImageBuilder profile
+        required: true
+        default: hinlink_h29k
+      packages:
+        description: Space-separated package list
+        required: false
+        default: ""
+      defaults_b64:
+        description: Base64 first-boot script
+        required: false
+        default: ""
+      filesystem:
+        description: squashfs or ext4
+        required: false
+        default: squashfs
+      rootfs_size_mb:
+        description: Optional rootfs size in MiB
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: asu-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve request
+        env:
+          CLIENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          INPUT_REQUEST_HASH: ${{ inputs.request_hash }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_PACKAGES: ${{ inputs.packages }}
+          INPUT_DEFAULTS_B64: ${{ inputs.defaults_b64 }}
+          INPUT_FILESYSTEM: ${{ inputs.filesystem }}
+          INPUT_ROOTFS_SIZE_MB: ${{ inputs.rootfs_size_mb }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import sys
+
+          payload = json.loads(os.environ.get("CLIENT_PAYLOAD") or "{}")
+
+          def pick(name, default=""):
+              value = payload.get(name)
+              if value not in (None, ""):
+                  return value
+              value = os.environ.get("INPUT_" + name.upper(), "")
+              return value if value not in (None, "") else default
+
+          request_hash = pick("request_hash")
+          version = pick("version")
+          target = pick("target", "rockchip/armv8")
+          profile = pick("profile", "hinlink_h29k")
+          packages = payload.get("packages")
+          if not packages:
+              packages = os.environ.get("INPUT_PACKAGES", "").split()
+
+          defaults_b64 = ""
+          if payload:
+              defaults = payload.get("defaults") or ""
+          else:
+              defaults_b64 = os.environ.get("INPUT_DEFAULTS_B64", "")
+              try:
+                  defaults = base64.b64decode(defaults_b64).decode() if defaults_b64 else ""
+              except Exception:
+                  sys.exit("error: defaults_b64 is not valid base64")
+
+          filesystem = pick("filesystem", "squashfs")
+          rootfs = str(pick("rootfs_size_mb") or "")
+          version_code = pick("version_code")
+
+          if not request_hash:
+              sys.exit("error: request_hash is required")
+          if not re.fullmatch(r"25\.12\.\d+", version):
+              sys.exit(f"error: unsupported version {version!r}")
+          if target != "rockchip/armv8":
+              sys.exit(f"error: unsupported target {target!r}")
+          if profile != "hinlink_h29k":
+              sys.exit(f"error: unsupported profile {profile!r}")
+          if not isinstance(packages, list) or len(packages) > 200:
+              sys.exit("error: invalid package list")
+          for pkg in packages:
+              if not isinstance(pkg, str) or not re.fullmatch(r"[A-Za-z0-9+._,~-]+", pkg):
+                  sys.exit(f"error: invalid package name {pkg!r}")
+          if len(defaults) > 4096:
+              sys.exit("error: defaults is too large")
+          if filesystem not in ("squashfs", "ext4"):
+              sys.exit(f"error: unsupported filesystem {filesystem!r}")
+          if rootfs and not rootfs.isdigit():
+              sys.exit("error: invalid rootfs size")
+          if payload.get("repositories") or payload.get("repository_keys"):
+              sys.exit("error: external repositories are not allowed")
+
+          values = {
+              "REQ_HASH": request_hash,
+              "REQ_VERSION": version,
+              "REQ_TARGET": target,
+              "REQ_PROFILE": profile,
+              "REQ_PACKAGES": " ".join(packages),
+              "REQ_DEFAULTS_B64": defaults_b64 or base64.b64encode(defaults.encode()).decode(),
+              "REQ_FILESYSTEM": filesystem,
+              "REQ_ROOTFS": rootfs,
+              "REQ_VERSION_CODE": version_code,
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              for key, value in values.items():
+                  fh.write(f"{key}={value}\n")
+          print(f"request {request_hash}: {version} {profile} packages={len(packages)}")
+          PY
+
+      - name: Announce run to relay
+        env:
+          ASU_RELAY_CALLBACK_URL: ${{ secrets.ASU_RELAY_CALLBACK_URL }}
+          ASU_RELAY_TOKEN: ${{ secrets.ASU_RELAY_TOKEN }}
+        run: |
+          if [ -n "${ASU_RELAY_CALLBACK_URL:-}" ]; then
+            curl -fsS -X POST \
+              -H "X-Relay-Token: ${ASU_RELAY_TOKEN}" \
+              -d "run_id=${GITHUB_RUN_ID}" \
+              "${ASU_RELAY_CALLBACK_URL%/}/internal/run/${REQ_HASH}" || true
+          fi
+
+      - name: Download ImageBuilder
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IB_URL: ${{ vars.ASU_IMAGEBUILDER_URL }}
+        run: |
+          mkdir -p ib
+          if [ -n "${IB_URL:-}" ]; then
+            # e.g. https://<bucket>/immortalwrt-imagebuilder-{version}.tar.zst
+            url="${IB_URL//\{version\}/${REQ_VERSION}}"
+            curl -fsSL "$url" -o ib/imagebuilder.tar.zst
+          else
+            gh release download "v${REQ_VERSION}" \
+              --pattern "*imagebuilder*.tar.zst" \
+              --dir ib
+          fi
+
+      - name: Extract ImageBuilder
+        run: |
+          tar --zstd -xf ib/*imagebuilder*.tar.zst -C ib
+          ib_dir="$(find ib -maxdepth 1 -type d -name 'immortalwrt-imagebuilder-*' | head -1)"
+          [ -n "$ib_dir" ] || { echo "ImageBuilder directory not found" >&2; exit 1; }
+          echo "IB_DIR=${ib_dir}" >> "$GITHUB_ENV"
+
+      - name: Prepare first-boot files
+        run: |
+          mkdir -p "$IB_DIR/asu-files/etc/uci-defaults"
+          if [ -n "${REQ_DEFAULTS_B64:-}" ]; then
+            printf '%s' "$REQ_DEFAULTS_B64" | base64 -d > \
+              "$IB_DIR/asu-files/etc/uci-defaults/99-asu-defaults"
+          else
+            rmdir "$IB_DIR/asu-files/etc/uci-defaults" 2>/dev/null || true
+            rmdir "$IB_DIR/asu-files/etc" 2>/dev/null || true
+            rmdir "$IB_DIR/asu-files" 2>/dev/null || true
+          fi
+
+      - name: Build image
+        run: |
+          cd "$IB_DIR"
+          args=(PROFILE="$REQ_PROFILE" PACKAGES="$REQ_PACKAGES" BIN_DIR="$PWD/out")
+          [ -n "${REQ_ROOTFS:-}" ] && args+=(ROOTFS_PARTSIZE="$REQ_ROOTFS")
+          [ -n "${REQ_FILESYSTEM:-}" ] && args+=(ROOTFS_FILESYSTEM="$REQ_FILESYSTEM")
+          [ -d "$IB_DIR/asu-files" ] && args+=(FILES="$IB_DIR/asu-files")
+          make image "${args[@]}"
+
+      - name: Create ASU result manifest
+        run: |
+          cd "$IB_DIR"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          out = Path("out")
+          profile_name = os.environ["REQ_PROFILE"]
+          request_hash = os.environ["REQ_HASH"]
+          version = os.environ["REQ_VERSION"]
+
+          profiles = json.loads((out / "profiles.json").read_text(encoding="utf-8"))
+          profile = profiles["profiles"][profile_name]
+          manifest_path = next(out.glob("*.manifest"))
+          manifest = {}
+          for line in manifest_path.read_text(encoding="utf-8").splitlines():
+              parts = line.split(" - ") if " - " in line else line.split(" ", 1)
+              if len(parts) == 2:
+                  manifest[parts[0]] = parts[1]
+
+          images = []
+          for item in profile["images"]:
+              path = out / item["name"]
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              images.append({
+                  "name": item["name"],
+                  "sha256": digest,
+                  "sha256_unsigned": digest,
+                  "filesystem": item["filesystem"],
+                  "type": item["type"],
+                  "size": path.stat().st_size,
+              })
+
+          result = {
+              "id": profile_name,
+              "target": os.environ["REQ_TARGET"],
+              "version_number": version,
+              "version_code": os.environ.get("REQ_VERSION_CODE") or profiles.get("version_code", ""),
+              "build_at": __import__("datetime").datetime.now(
+                  __import__("datetime").timezone.utc
+              ).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+              "bin_dir": request_hash,
+              "images": images,
+              "manifest": manifest,
+              "build_cmd_packages": os.environ.get("REQ_PACKAGES", "").split(),
+          }
+          (out / "asu-result.json").write_text(
+              json.dumps(result, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(result, indent=2))
+          PY
+
+      - name: Upload ASU artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: asu-${{ env.REQ_HASH }}
+          path: |
+            ${{ env.IB_DIR }}/out/*.img.gz
+            ${{ env.IB_DIR }}/out/*.manifest
+            ${{ env.IB_DIR }}/out/asu-result.json
+          retention-days: 7
