@@ -198,4 +198,39 @@ cp /path/to/ImmortalWrt-HinLink-H29K/hinlink_h29k.config .config
 make defconfig
 ```
 
+## 12. 并行构建时随机某个包 `failed to build`
+
+现象：`build.sh` 或 `make -j$(nproc)` 报 `ERROR: package/<path> failed to build`，
+换个包重跑又可能失败；被点名的包单独 `make package/<path>/compile V=s` 却能成功。
+日志里通常伴有：
+
+```text
+make[3]: Warning: File '.../tmp/info/.files-packageinfo-XXXX' has modification time 0.76 s in the future
+make[3]: warning: Clock skew detected.  Your build may be incomplete.
+```
+
+原因：WSL 在宿主机休眠/恢复或快照后系统时钟会跳变（`dmesg` 里出现
+`Time jumped backwards`）。文件 mtime 与"当前时间"不一致时，`make` 的时间戳依赖
+判定失效，并行任务会被提前调度——例如 LuCI 应用的翻译在 `luci-base` 的 `po2lmo`
+安装之前就开始执行，于是随机包失败。这与本仓库的补丁、seed 无关。
+
+处理：
+
+1. 确认时钟已同步：
+
+```sh
+timedatectl | grep -E 'synchronized|NTP'
+```
+
+2. 确认没有"未来时间"文件（输出应为 `0`）：
+
+```sh
+cd ~/immortalwrt-h29k-qmodem/immortalwrt
+find build_dir staging_dir tmp -newermt "$(date -Iseconds)" | wc -l
+```
+
+3. 直接重跑构建即可（已完成的包不会重编）。仍反复出现时降低并行度，例如
+   `JOBS=8 toys/scripts/build.sh --variant qmodem`；必要时在 Windows 侧执行
+   `wsl --shutdown` 后重开终端再构建。
+
 `apply.sh` 现在就是按这个方式生成 `feeds.conf` 的，不要手写不带 `^commit` 的版本。

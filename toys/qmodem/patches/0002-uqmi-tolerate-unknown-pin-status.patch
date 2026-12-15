@@ -1,0 +1,38 @@
+--- a/package/network/utils/uqmi/files/lib/netifd/proto/qmi.sh
++++ b/package/network/utils/uqmi/files/lib/netifd/proto/qmi.sh
+@@ -173,10 +173,16 @@
+ 	else
+ 		json_load "$(uqmi -s -d "$device" -t 1000 --get-pin-status)"
+ 		json_get_var pin1_status pin1_status
+-		if [ -z "$pin1_status" ]; then
+-			json_load "$(uqmi -s -d "$device" -t 1000 --uim-get-sim-state)"
+-			json_get_var pin1_status pin1_status
+-		fi
++		case "$pin1_status" in
++			disabled|blocked|not_verified|verified) ;;
++			*)
++				# Some vendor firmwares (e.g. Fibocom) report an unknown
++				# pin1_status even when the card has no PIN. Ask the UIM
++				# service before judging.
++				json_load "$(uqmi -s -d "$device" -t 1000 --uim-get-sim-state)"
++				json_get_var pin1_status pin1_status
++				;;
++		esac
+ 		json_get_var pin1_verify_tries pin1_verify_tries
+ 
+ 		case "$pin1_status" in
+@@ -214,10 +220,10 @@
+ 				echo "PIN already verified"
+ 				;;
+ 			*)
+-				echo "PIN status failed (${pin1_status:-sim_not_present})"
+-				proto_notify_error "$interface" PIN_STATUS_FAILED
+-				proto_block_restart "$interface"
+-				return 1
++				# Neither DMS nor UIM returned a value we understand: keep going
++				# instead of blocking the interface. A card that really needs a
++				# PIN fails the data call with a clearer error.
++				echo "PIN status unavailable (${pin1_status:-sim_not_present}), continuing"
+ 			;;
+ 		esac
+ 		json_cleanup

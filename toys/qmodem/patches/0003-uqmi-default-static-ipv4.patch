@@ -1,0 +1,11 @@
+--- a/package/network/utils/uqmi/files/lib/netifd/proto/qmi.sh
++++ b/package/network/utils/uqmi/files/lib/netifd/proto/qmi.sh
+@@ -482,7 +482,7 @@
+ 	}
+ 
+ 	[ -n "$pdh_4" ] && {
+-		if [ "$dhcp" = 0 ]; then
++		if [ "$dhcp" != 1 ]; then
+ 			json_load "$(uqmi -s -d $device -t 1000 --set-client-id wds,$cid_4 --get-current-settings)"
+ 			json_select ipv4
+ 			json_get_var ip_4 ip
